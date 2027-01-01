@@ -30,6 +30,7 @@ public class SettingsView extends ScrollView {
         long coverCacheKb();
         void readerChanged();
         void startAuto();
+        void exportHidden();
     }
 
     private static final int MAIN = -1, LIBRARY = 0, TEXT = 1, MARGINS = 2, COLORS = 3,
@@ -112,6 +113,8 @@ public class SettingsView extends ScrollView {
                 action("Выбрать папку…", v -> host.pickFolder());
                 action("Пересканировать", v -> host.rescan());
                 action("Показать скрытые книги", v -> host.unhide());
+                action("Сохранить список скрытых книг в TXT", v -> host.exportHidden());
+                note("Скрытых книг: " + prefs.hiddenBooks().size());
                 break;
             case TEXT:
                 fonts();

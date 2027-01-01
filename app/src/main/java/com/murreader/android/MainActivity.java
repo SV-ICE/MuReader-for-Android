@@ -12,6 +12,7 @@ import android.database.Cursor;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -48,7 +49,7 @@ public class MainActivity extends Activity implements SettingsView.Host {
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
     private static final int BAR_HEIGHT = 46;
     private static final int MODE_LIB = 0, MODE_READ = 1, MODE_SET = 2;
-    private static final int PICK_BACKGROUND = 10, PICK_FONT = 11;
+    private static final int PICK_BACKGROUND = 10, PICK_FONT = 11, SAVE_LIST = 2;
     private static final String[] NAV = {"Библиотека", "Читалка", "Настройки"};
     private static final int[] NAV_ICONS = {Icons.LIBRARY, Icons.BOOK, Icons.GEAR};
 
@@ -448,6 +449,11 @@ public class MainActivity extends Activity implements SettingsView.Host {
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        if (requestCode == SAVE_LIST) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) exportHidden();
+            else toast("Без разрешения на запись список сохранить нельзя");
+            return;
+        }
         startUp();
     }
 
@@ -586,7 +592,7 @@ public class MainActivity extends Activity implements SettingsView.Host {
         Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
             try {
                 PrintStream p = new PrintStream(new FileOutputStream(out), false, "UTF-8");
-                p.println("MuRreader 1.13, Android " + Build.VERSION.RELEASE + ", " + Build.MODEL);
+                p.println("MuRreader 1.14, Android " + Build.VERSION.RELEASE + ", " + Build.MODEL);
                 error.printStackTrace(p);
                 p.close();
             } catch (Throwable ignored) {
@@ -665,6 +671,76 @@ public class MainActivity extends Activity implements SettingsView.Host {
         prefs.unhideAll();
         lib.scan(prefs.libPath());
         toast("Скрытые книги возвращены");
+    }
+
+    /** Список скрытых книг в папку Download — удобно, чтобы потом удалить их на компьютере. */
+    @Override
+    public void exportHidden() {
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, SAVE_LIST);
+            return;
+        }
+        final List<String> paths = prefs.hiddenBooks();
+        if (paths.isEmpty()) {
+            toast("Скрытых книг нет");
+            return;
+        }
+        toast("Составляю список…");
+        new Thread(() -> {
+            // {автор, название, путь, пометка}
+            List<String[]> rows = new ArrayList<String[]>();
+            for (String path : paths) {
+                Book b = new Book(path);
+                boolean exists = new File(path).exists();
+                try {
+                    if (exists) Book.load(b, null);
+                } catch (Exception e) {
+                    // берём то, что запомнено при сканировании
+                } catch (OutOfMemoryError e) {
+                    // слишком большой файл
+                }
+                String[] cached = (prefs.getMeta(path) == null ? "" : prefs.getMeta(path)).split("\u0001", -1);
+                if (!exists && cached.length > 1) {
+                    if (cached[0].length() > 0) b.title = cached[0];
+                    b.author = cached[1];
+                }
+                rows.add(new String[]{b.author.length() == 0 ? "Без автора" : b.author, b.title, path,
+                        exists ? "" : " (файла уже нет)"});
+            }
+            Collections.sort(rows, (x, y) -> {
+                int r = x[0].compareToIgnoreCase(y[0]);
+                return r != 0 ? r : x[1].compareToIgnoreCase(y[1]);
+            });
+            // BOM и \r\n — чтобы файл правильно открывался в Блокноте Windows
+            StringBuilder text = new StringBuilder("\uFEFFСкрытые книги: " + rows.size() + "\r\n\r\n");
+            for (int i = 0; i < rows.size(); i++) {
+                String[] r = rows.get(i);
+                text.append(i + 1).append(". ").append(r[0]).append(" — ").append(r[1]).append(r[3])
+                        .append("\r\n    ").append(r[2]).append("\r\n\r\n");
+            }
+            File folder = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            final File out = new File(folder, "MuRreader_hidden_books.txt");
+            try {
+                folder.mkdirs();
+                OutputStream os = new FileOutputStream(out);
+                try {
+                    os.write(text.toString().getBytes("UTF-8"));
+                } finally {
+                    os.close();
+                }
+            } catch (IOException e) {
+                ui.post(() -> toast("Не удалось сохранить файл"));
+                return;
+            }
+            // чтобы файл сразу был виден на компьютере по USB
+            MediaScannerConnection.scanFile(getApplicationContext(), new String[]{out.getPath()}, null, null);
+            ui.post(() -> {
+                TextView t = Popup.label(this, out.getPath(), 14, Ui.TEXT);
+                t.setPadding(Ui.px(12), 0, Ui.px(12), Ui.px(12));
+                Popup.show(this, "Список сохранён (книг: " + rows.size() + ")", t, true);
+            });
+        }).start();
     }
 
     @Override

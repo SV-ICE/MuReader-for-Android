@@ -205,6 +205,13 @@ public class Prefs {
     public void setRead(String path, boolean v) { putB("r:" + path, v); }
     public boolean isHidden(String path) { return sp.getBoolean("h:" + path, false); }
     public void setHidden(String path, boolean v) { putB("h:" + path, v); }
+    public List<String> hiddenBooks() {
+        List<String> out = new ArrayList<String>();
+        for (String k : sp.getAll().keySet()) {
+            if (k.startsWith("h:") && sp.getBoolean(k, false)) out.add(k.substring(2));
+        }
+        return out;
+    }
     public void unhideAll() { removePrefix("h:"); }
     public String getMeta(String path) { return sp.getString("m:" + path, null); }
     public void setMeta(String path, String v) { putS("m:" + path, v); }
